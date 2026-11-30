@@ -17,21 +17,25 @@ namespace SunLicense;
 final class SunLicenseClient
 {
     /** The version of this client. */
-    public const VERSION = '0.2.0';
+    public const VERSION = '0.3.0';
 
     private string $baseUrl;
     private ?string $token;
     private int $timeout;
+    private ?string $productId;
     private ?SunLicenseProtection $protection = null;
 
     /**
      * @param string      $baseUrl Base URL of your SunLicense instance.
      * @param string|null $token   API token, if your endpoint requires one.
      * @param int         $timeout Request timeout in seconds.
+     * @param string|null $productId Your product's id (Product → Settings). Sent with every validate(), so a license
+     *                               of another of your products is refused (NOT_FOUND). Set it whenever you sell
+     *                               more than one product.
      *
-     * @throws \InvalidArgumentException When $baseUrl is empty.
+     * @throws \InvalidArgumentException When $baseUrl is empty or $productId isn't a UUID.
      */
-    public function __construct(string $baseUrl, ?string $token = null, int $timeout = 10)
+    public function __construct(string $baseUrl, ?string $token = null, int $timeout = 10, ?string $productId = null)
     {
         if ($baseUrl === '') {
             throw new \InvalidArgumentException('SunLicense: baseUrl must not be empty');
@@ -40,6 +44,7 @@ final class SunLicenseClient
         $this->baseUrl = rtrim($baseUrl, '/');
         $this->token = $token;
         $this->timeout = $timeout;
+        $this->productId = SunLicenseProtection::productIdOption($productId);
     }
 
     /**
@@ -65,6 +70,9 @@ final class SunLicenseClient
             $protection->license($licenseKey, $fp === null ? null : (string) $fp);
             $context += $protection->validateFields();
         }
+        if ($this->productId !== null) {
+            $context += ['productId' => $this->productId];
+        }
 
         $payload = json_encode(
             ['license' => $licenseKey] + $context,
@@ -88,11 +96,14 @@ final class SunLicenseClient
      * Core unlock, tamper reports, the ownership notice and protected files, with this client's base URL and API key
      * (see SunLicenseProtection). Every later validate() sends its integrity result and keeps or forgets the unlock.
      *
-     * @param array<string, mixed> $options licenseKey, fingerprint, product, owner, terms, productCode, cacheDirectory
+     * @param array<string, mixed> $options licenseKey, fingerprint, productId (default: the client's), product, owner,
+     *                                      terms, productCode, cacheDirectory
      */
     public function protection(array $options = []): SunLicenseProtection
     {
-        $this->protection = new SunLicenseProtection($options + ['baseUrl' => $this->baseUrl, 'apiKey' => $this->token]);
+        $this->protection = new SunLicenseProtection(
+            $options + ['baseUrl' => $this->baseUrl, 'apiKey' => $this->token, 'productId' => $this->productId]
+        );
         return $this->protection;
     }
 

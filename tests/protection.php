@@ -279,5 +279,46 @@ $test('client->validate sends integrity and keeps or forgets the unlock', functi
     $check(!$p->unlocked(), 'forgotten');
 });
 
+// D416: a check naming its product refuses another product's license; offline files must be for that product.
+$test('productId: sent with every check, another product\'s offline file refused, typos fail fast', function () use ($make, $clock, $unlock, $check, $throws, $port, $tmp, $lastRequest) {
+    $mine = '6f1c1f9e-6d53-4a43-9d0e-0d7cbe8a4c11';
+    $theirs = '0b3b8b8e-1f0a-4d43-8f5e-5e3e2b2d9a77';
+    $check($make(['productId' => $mine])->validateFields() === ['productId' => $mine], 'fields');
+    $check($make()->validateFields() === [], 'no fields without it');
+    $throws(\InvalidArgumentException::class, fn () => $make(['productId' => 'my-plugin']));
+    $throws(\InvalidArgumentException::class, fn () => new SunLicenseClient('https://x.test', productId: 'my-plugin'));
+
+    $client = new SunLicenseClient("http://127.0.0.1:$port", 'good-token', productId: " $mine ");
+    $client->validate(KEY);
+    $check(($lastRequest()['body']['productId'] ?? null) === $mine, 'sent without protection');
+    $p = $client->protection(['cacheDirectory' => $tmp(), '_machine' => fn () => 'host-a']);
+    $client->validate(KEY, ['fingerprint' => 'machine-1']);
+    $check(($lastRequest()['body']['productId'] ?? null) === $mine, 'sent with protection');
+    (new SunLicenseClient("http://127.0.0.1:$port", 'good-token'))->validate(KEY);
+    $check(!isset($lastRequest()['body']['productId']), 'not sent when unset');
+
+    if (!function_exists('sodium_crypto_sign_keypair')) {
+        echo "     (offline part skipped: no ext-sodium)\n";
+        return;
+    }
+    $pair = sodium_crypto_sign_keypair();
+    $pub = base64_encode(hex2bin('302a300506032b6570032100') . sodium_crypto_sign_publickey($pair));
+    $lic = function (array $payload) use ($pair) {
+        $bytes = json_encode($payload, JSON_UNESCAPED_SLASHES);
+        return P::encodeBase64Url($bytes) . '.' . P::encodeBase64Url(sodium_crypto_sign_detached($bytes, sodium_crypto_sign_secretkey($pair)));
+    };
+    $base = ['format' => 'sunlicense-offline/1', 'licenseKey' => KEY, 'issuedAt' => '2025-11-01T00:00:00Z', 'unlock' => $unlock];
+    $clock->t = (float) strtotime('2025-11-10T00:00:00Z');
+    try {
+        $at = fn (?string $id) => $make(['cacheDirectory' => null, 'productId' => $id]);
+        $check(!$at($mine)->acceptOffline($lic(['productId' => $theirs] + $base), $pub), 'another product');
+        $check(!$at($mine)->acceptOffline($lic($base), $pub), 'no product in the file');
+        $check($at($mine)->acceptOffline($lic(['productId' => strtoupper($mine)] + $base), $pub), 'same product');
+        $check($at(null)->acceptOffline($lic(['productId' => $theirs] + $base), $pub), 'unset: taken as before');
+    } finally {
+        $clock->t = T0;
+    }
+});
+
 echo "$count tests, $failed failed\n";
 exit($failed === 0 ? 0 : 1);
