@@ -12,6 +12,7 @@ namespace SunLicense;
  *     $protection = $client->protection([
  *         'licenseKey' => $key, 'fingerprint' => $machineId,
  *         'product' => 'My Plugin', 'owner' => 'Example Studio', 'terms' => 'https://example.com/terms',
+ *         'productId' => '6f1c1f9e-…',               // Product → Settings: refuses a license of your other products
  *         'productCode' => 'my-plugin',              // for protected files
  *         'cacheDirectory' => WP_CONTENT_DIR . '/sunlicense',   // where the 7-day unlock cache lives
  *     ]);
@@ -49,6 +50,7 @@ final class SunLicenseProtection
     private ?string $licenseKey;
     private ?string $fingerprint;
     private ?string $productCode;
+    private ?string $productId;
     private ?string $productName;
     private ?string $owner;
     private ?string $terms;
@@ -67,9 +69,13 @@ final class SunLicenseProtection
     private ?string $integrityDetail = null;
 
     /**
-     * @param array<string, mixed> $options baseUrl, apiKey, licenseKey, fingerprint, productCode (protected files),
+     * @param array<string, mixed> $options baseUrl, apiKey, licenseKey, fingerprint, productId (the product's id in
+     *                                      SunLicense: sent with every check, so a license of another of your products
+     *                                      is refused, and checked in offline files), productCode (protected files),
      *                                      product and owner (the notice), terms (link), cacheDirectory (null = memory
      *                                      only; default ~/.sunlicense, else the temp directory), timeout
+     *
+     * @throws \InvalidArgumentException When productId isn't a UUID.
      */
     public function __construct(array $options = [])
     {
@@ -78,6 +84,7 @@ final class SunLicenseProtection
         $this->licenseKey = self::trim($options['licenseKey'] ?? null);
         $this->fingerprint = self::trim($options['fingerprint'] ?? null);
         $this->productCode = self::trim($options['productCode'] ?? null);
+        $this->productId = self::productIdOption($options['productId'] ?? null);
         $this->productName = self::trim($options['product'] ?? null);
         $this->owner = self::trim($options['owner'] ?? null);
         $this->terms = self::trim($options['terms'] ?? null);
@@ -165,7 +172,8 @@ final class SunLicenseProtection
 
     /**
      * Takes the unlock from an offline license file (.lic): checks its Ed25519 signature with the organization's
-     * public key (base64 X.509), that it is for this license key and not expired or past its refresh window. Returns
+     * public key (base64 X.509), that it is for this license key (and for this product, when productId is set) and not
+     * expired or past its refresh window. Returns
      * false (and changes nothing) when the file isn't usable, carries no unlock, or ext-sodium is missing.
      */
     public function acceptOffline(string $file, string $publicKeyBase64): bool
@@ -177,6 +185,10 @@ final class SunLicenseProtection
         $lk = $payload['licenseKey'] ?? null;
         if ($this->licenseKey !== null && \is_string($lk) && strcasecmp($this->licenseKey, trim($lk)) !== 0) {
             return false;
+        }
+        $pid = $payload['productId'] ?? null;
+        if ($this->productId !== null && !(\is_string($pid) && strcasecmp($this->productId, trim($pid)) === 0)) {
+            return false;   // another product's file
         }
         $now = ($this->now)();
         $issued = self::instant($payload['issuedAt'] ?? null);
@@ -324,14 +336,18 @@ final class SunLicenseProtection
     }
 
     /**
-     * Fields to add to the next license check's JSON body: integrity and, when modified, integrityDetail. Works as
-     * SunLicenseClient::validate()'s $context too.
+     * Fields to add to the next license check's JSON body: productId when set (SunLicense then refuses a license of
+     * another product), integrity and, when modified, integrityDetail. Works as SunLicenseClient::validate()'s
+     * $context too.
      *
      * @return array<string, string>
      */
     public function validateFields(): array
     {
         $fields = [];
+        if ($this->productId !== null) {
+            $fields['productId'] = $this->productId;
+        }
         if ($this->integrity !== null) {
             $fields['integrity'] = $this->integrity;
             if ($this->integrityDetail !== null) {
@@ -564,6 +580,20 @@ final class SunLicenseProtection
             return rtrim($home, '/\\') . DIRECTORY_SEPARATOR . '.sunlicense';
         }
         return rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'sunlicense';
+    }
+
+    /**
+     * The product id, trimmed, or null.
+     *
+     * @throws \InvalidArgumentException When it isn't a UUID (a typo fails at start-up, not on every check).
+     */
+    public static function productIdOption(mixed $value): ?string
+    {
+        $id = self::trim($value);
+        if ($id !== null && !preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $id)) {
+            throw new \InvalidArgumentException("SunLicense: productId must be the product's id (a UUID), got \"$id\"");
+        }
+        return $id;
     }
 
     private static function trim(mixed $s): ?string

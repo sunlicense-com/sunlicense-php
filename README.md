@@ -19,9 +19,10 @@ use SunLicense\SunLicenseClient;
 $client = new SunLicenseClient(
     'https://your-instance.example.com',
     token: getenv('SUNLICENSE_TOKEN') ?: null, // optional
+    productId: '6f1c1f9e-6d53-4a43-9d0e-0d7cbe8a4c11', // your product's id (Product → Settings)
 );
 
-$result = $client->validate('LICENCE-KEY-HERE', ['productId' => 7]);
+$result = $client->validate('LICENCE-KEY-HERE');
 
 if ($result->isValid()) {
     echo "Licence valid\n";
@@ -46,13 +47,17 @@ No third-party dependencies.
 
 ## API
 
-### `new SunLicenseClient(string $baseUrl, ?string $token = null, int $timeout = 10)`
+### `new SunLicenseClient(string $baseUrl, ?string $token = null, int $timeout = 10, ?string $productId = null)`
 
 | Parameter | Description |
 |---|---|
 | `$baseUrl` | **Required.** Base URL of your SunLicense instance |
 | `$token` | API token, if your endpoint requires one |
 | `$timeout` | Request timeout in seconds |
+| `$productId` | Your product's id (Product → Settings). Sent with every check, so a license of **another of your products** is refused (`NOT_FOUND`, "License key not recognised for this product"). Set it whenever you sell more than one product; a value that isn't a UUID throws `InvalidArgumentException` |
+
+Your API key works for every product of your organization, so without `$productId` a license of one product
+passes another product's check. Offline license files are checked against it too (`acceptOffline`).
 
 ### `validate(string $licenseKey, array $context = []): ValidationResult`
 
@@ -130,7 +135,8 @@ $protection->integrity(__DIR__);                        // 'OK' / 'MODIFIED', se
   key or the buyer's name.
 - `$protection->protectedFile($name)`: a file uploaded to the product (Standard plan), sent only while the license is valid.
 - `accept(body)` and `validateFields()`: for your own HTTP code; the client does both when you create the protection from it.
-- `acceptOffline($file, $publicKey)`: the unlock from a valid [offline license file](https://docs.sunlicense.com/guide/offline-licenses) (ext-sodium).
+- `acceptOffline($file, $publicKey)`: the unlock from a valid [offline license file](https://docs.sunlicense.com/guide/offline-licenses) (ext-sodium);
+  with `productId` set, a file of another product (or one naming no product) is refused.
 - Needs ext-openssl for AES-GCM (or ext-sodium on a CPU with AES).
 
 Honest limit: someone with a valid license can still extract the unlock and patch their copy; that copy then fails
@@ -154,6 +160,8 @@ Also available for **Java**, **.NET**, **JavaScript**, **Python** and **Lua**.
 
 ## Changelog
 
+- **0.3.0**: `$productId` (client argument and `protection()` option): sent with every check so a license of another
+  of your products is refused, and checked in offline license files.
 - **0.2.0**: core unlock, tamper reports, the ownership notice and protected files: `$client->protection()`, `SunLicenseProtection`.
 - **0.1.0**: built-in product analytics (opt-out), feature usage and custom charts: `$client->analytics()`, `SunLicenseAnalytics::forProduct()`.
 - **0.0.2**: validates against `/api/v2/license/validate` (`{"license": key, ...context}`), like
